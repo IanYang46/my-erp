@@ -374,6 +374,45 @@ def init_db_v7():
         
 init_db_v7()
 
+# 👇 🌟 終極秒開 + 絕對即時引擎：Smart Session State 👇
+def get_smart_data(table_name, sql_query):
+    """
+    智能數據引擎：只花 0.001 秒問資料庫有沒有人改過資料。
+    沒人改過 -> 瞬間丟出記憶體裡的資料 (秒開)。
+    有人改過 -> 拉取最新資料並存進記憶體 (絕對即時)。
+    """
+    state_key_df = f"smart_df_{table_name}"
+    state_key_time = f"smart_time_{table_name}"
+    
+    with get_db() as conn:
+        # 1. 瞬間查詢資料庫中該表的「最後異動時間」
+        cursor = conn.cursor()
+        cursor.execute("SELECT last_modified FROM system_status WHERE table_name = %s", (table_name,))
+        res = cursor.fetchone()
+        db_last_modified = res[0] if res else time.time()
+        
+        # 2. 檢查記憶體：如果記憶體沒資料，或是記憶體裡的時間比資料庫舊 -> 重新拉資料！
+        if state_key_df not in st.session_state or st.session_state.get(state_key_time, 0) < db_last_modified:
+            df = pd.read_sql(sql_query, conn)
+            st.session_state[state_key_df] = df
+            st.session_state[state_key_time] = db_last_modified
+            return df
+        else:
+            # 3. 如果時間一樣，代表沒人改過資料 -> 瞬間吐出記憶體裡的資料！
+            return st.session_state[state_key_df]
+
+def mark_table_changed(table_name):
+    """當我們有新增、修改、刪除資料時，呼叫這個函數，標記該表已經被更動"""
+    with get_db() as conn:
+        # 👇 升級：使用 INSERT ON CONFLICT，確保即使是新表也能自動加入時間監控！
+        conn.execute("""
+            INSERT INTO system_status (table_name, last_modified) 
+            VALUES (%s, %s) 
+            ON CONFLICT (table_name) DO UPDATE SET last_modified = EXCLUDED.last_modified
+        """, (table_name, time.time()))
+        conn.commit()
+# 👆 智能引擎設定結束 👆
+
 # --- 日誌自動寫入工具群 ---
 def log_inventory_change(operator, action_type, details):
     with get_db() as conn:
@@ -696,45 +735,6 @@ menu = st.sidebar.radio(
 # 👆 動態選單替換結束 👆
 
 # --- 7. 各大模組骨架預覽 ---
-
-# 👇 🌟 終極秒開 + 絕對即時引擎：Smart Session State 👇
-def get_smart_data(table_name, sql_query):
-    """
-    智能數據引擎：只花 0.001 秒問資料庫有沒有人改過資料。
-    沒人改過 -> 瞬間丟出記憶體裡的資料 (秒開)。
-    有人改過 -> 拉取最新資料並存進記憶體 (絕對即時)。
-    """
-    state_key_df = f"smart_df_{table_name}"
-    state_key_time = f"smart_time_{table_name}"
-    
-    with get_db() as conn:
-        # 1. 瞬間查詢資料庫中該表的「最後異動時間」
-        cursor = conn.cursor()
-        cursor.execute("SELECT last_modified FROM system_status WHERE table_name = %s", (table_name,))
-        res = cursor.fetchone()
-        db_last_modified = res[0] if res else time.time()
-        
-        # 2. 檢查記憶體：如果記憶體沒資料，或是記憶體裡的時間比資料庫舊 -> 重新拉資料！
-        if state_key_df not in st.session_state or st.session_state.get(state_key_time, 0) < db_last_modified:
-            df = pd.read_sql(sql_query, conn)
-            st.session_state[state_key_df] = df
-            st.session_state[state_key_time] = db_last_modified
-            return df
-        else:
-            # 3. 如果時間一樣，代表沒人改過資料 -> 瞬間吐出記憶體裡的資料！
-            return st.session_state[state_key_df]
-
-def mark_table_changed(table_name):
-    """當我們有新增、修改、刪除資料時，呼叫這個函數，標記該表已經被更動"""
-    with get_db() as conn:
-        # 👇 升級：使用 INSERT ON CONFLICT，確保即使是新表也能自動加入時間監控！
-        conn.execute("""
-            INSERT INTO system_status (table_name, last_modified) 
-            VALUES (%s, %s) 
-            ON CONFLICT (table_name) DO UPDATE SET last_modified = EXCLUDED.last_modified
-        """, (table_name, time.time()))
-        conn.commit()
-# 👆 智能引擎設定結束 👆
 
 if menu == "首頁":
     st.title("🏠 營運儀表板")
